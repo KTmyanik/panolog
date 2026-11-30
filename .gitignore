@@ -1,7 +1,1 @@
-.venv/
-__pycache__/
-*.pyc
-*.egg-info/
-.pytest_cache/
-build/
-dist/
+# Bilerek boş: klasördeki her şey (sanal ortam, paket çıktıları dahil) depoda tutuluyor.

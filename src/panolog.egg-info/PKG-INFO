@@ -1,0 +1,19 @@
+Metadata-Version: 2.4
+Name: panolog
+Version: 0.4.0
+Summary: Windows 11 için kategorili clipboard geçmiş yöneticisi
+Requires-Python: >=3.11
+Requires-Dist: PySide6-Essentials>=6.7
+Requires-Dist: winrt-runtime>=4; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Media.Ocr; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Graphics.Imaging; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Globalization; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Storage.Streams; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Foundation; sys_platform == "win32"
+Requires-Dist: winrt-Windows.Foundation.Collections; sys_platform == "win32"
+Requires-Dist: onnxruntime>=1.20
+Requires-Dist: numpy>=2
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Provides-Extra: build
+Requires-Dist: pyinstaller>=6.10; extra == "build"

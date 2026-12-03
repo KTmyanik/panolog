@@ -118,6 +118,24 @@ eklenmez.
 - **Link:** takip parametrelerini (`utm_*`, `fbclid`, `gclid`…) temizle. Linklerde
   `Shift+Enter` bunu doğrudan yapar.
 
+### Farklı yapıştır (sağ tık ya da `Ctrl+D` menüsünün üstü)
+
+Panodaki tabloyu ya da Markdown'ı, yapıştıracağın yerin anladığı biçime çevirir. Menüde
+yalnızca o öğeye uyan seçenekler görünür.
+
+- **Kaynak:** Excel'den kopyalanan aralık, Markdown tablosu (AI yanıtları), web
+  sayfasından kopyalanan HTML tablosu, alt alta numara/kod listesi.
+- **SQL INSERT:** tablo adını sorar. İlk satır başlıksa sütun adı olur (`Müşteri No` →
+  `MUSTERI_NO`). Türkçe sayılar çevrilir (`15.000,00` → `15000.00`, `1.250,00-` →
+  `-1250.00`), tarihler `TO_DATE(...)` olur, boş hücre `NULL`, tırnaklar kaçırılır.
+  Başında sıfır olan değerler (`00123`) metin kalır.
+- **SQL IN (…) listesi:** sayılar tırnaksız, tekrarlar atılır. 1000 değeri aşarsa Oracle
+  sınırı için `KOLON IN (...) OR KOLON IN (...)` olarak bölünür.
+- **Word tablosu:** panoya HTML yazılır; Word ve Excel gerçek tablo olarak yapıştırır.
+- **Markdown tablosu, Excel hücreleri, CSV (`;`).**
+- **Word'e biçimli (Markdown):** başlık, kalın, liste, tablo ve kod bloklarını Word
+  biçimine çevirir.
+
 ### Çoklu seçim ve sıralı yapıştırma
 
 `Shift+↓` / `Shift+↑` öğeleri işaretler (yeşil onay). İşaretliyken:

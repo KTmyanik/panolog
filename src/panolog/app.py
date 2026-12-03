@@ -20,6 +20,7 @@ from .paste import (
     return_focus,
     write_files_to_clipboard,
     write_image_to_clipboard,
+    write_rich_to_clipboard,
     write_text_to_clipboard,
     write_to_clipboard,
 )
@@ -77,6 +78,7 @@ class Controller(QObject):
         self._popup.editImageRequested.connect(self._edit_image)
         self._popup.saveImageRequested.connect(self._save_image)
         self._popup.pasteTextRequested.connect(self._paste_text)
+        self._popup.pasteFormattedRequested.connect(self._paste_formatted)
         self._popup.pasteManyRequested.connect(self._paste_many)
         self._popup.queueRequested.connect(self._start_queue)
         self._popup.exportRequested.connect(self._export)
@@ -292,6 +294,12 @@ class Controller(QObject):
     def _paste_text(self, text: str) -> None:
         """Dönüştürülmüş metni yapıştırır; asıl öğe değişmez, sonuç geçmişe eklenmez."""
         write_text_to_clipboard(text)
+        return_focus(self._prev_window, send_paste=self._settings.auto_paste)
+        self._popup.hide()
+
+    def _paste_formatted(self, text: str, html: str) -> None:
+        """Farklı yapıştır sonucu: HTML varsa Word/Excel gerçek tablo olarak görür."""
+        write_rich_to_clipboard(text, html or None)
         return_focus(self._prev_window, send_paste=self._settings.auto_paste)
         self._popup.hide()
 

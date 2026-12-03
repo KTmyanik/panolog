@@ -73,6 +73,16 @@ def write_text_to_clipboard(text: str) -> None:
     QGuiApplication.clipboard().setMimeData(mime)
 
 
+def write_rich_to_clipboard(text: str, html: str | None) -> None:
+    """Metni ve varsa HTML'ini birlikte yazar: Word/Excel HTML'i, diğerleri metni alır."""
+    mime = QMimeData()
+    mime.setText(text)
+    if html:
+        mime.setHtml(html)
+    mime.setData(INTERNAL_MIME, b"1")
+    QGuiApplication.clipboard().setMimeData(mime)
+
+
 def return_focus(hwnd: int | None, send_paste: bool) -> None:
     """Odağı verilen pencereye döndürür; istenirse ardından Ctrl+V gönderir."""
     if not hwnd or not winapi.IsWindow(hwnd):

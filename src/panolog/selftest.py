@@ -94,7 +94,7 @@ def _check_features() -> str:
     """Kod algılama, dönüştürme, yedek ve istatistik; ağ modülleri yüklenir ama istek atılmaz."""
     import ssl
 
-    from . import backup, codekind, linkmeta, transforms
+    from . import backup, codekind, formats, linkmeta, transforms
     from .classifier import Category, classify_text
     from .storage import Repository, connect
     from .storage.images import ImageStore
@@ -107,6 +107,11 @@ def _check_features() -> str:
         raise RuntimeError("kod renklendirilmedi")
     if transforms.upper_tr("iğne") != "İĞNE":
         raise RuntimeError("Türkçe büyük harf dönüşümü yanlış")
+    sql = formats.convert("sql_insert", "NO\tTUTAR\n1\t1.250,50\n", None, "T").text
+    if sql != "INSERT INTO T (NO, TUTAR) VALUES (1, 1250.50);":
+        raise RuntimeError("Excel aralığı SQL INSERT'e çevrilemedi")
+    if "<table" not in (formats.convert("md_word", "# A\n\n| a | b |\n|---|---|\n| 1 | 2 |").html or ""):
+        raise RuntimeError("Markdown Word biçimine çevrilemedi")
     ssl.create_default_context()  # link başlığı için gereken TLS pakette mi?
     if linkmeta.parse_title("<html><title>Başlık</title></html>") != "Başlık":
         raise RuntimeError("sayfa başlığı ayrıştırılamadı")

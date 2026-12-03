@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QCompleter,
     QFileIconProvider,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListView,
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, codekind, transforms, winapi
+from .. import APP_NAME, codekind, formats, transforms, winapi
 from ..classifier import Category
 from ..snippets import Snippet, SnippetRepository
 from ..storage.models import FileRef, Item
@@ -360,7 +361,7 @@ Yapıştırma
   Enter          seçili öğeyi yapıştır
   Shift+Enter    düz metin / temiz link / dosya yolu
   1-9            ilk dokuz öğeyi doğrudan yapıştır
-  Ctrl+D         dönüştürerek yapıştır (büyük harf, JSON…)
+  Ctrl+D         farklı yapıştır (SQL INSERT, Word tablosu…) ve dönüştür
 
 Çoklu seçim
   Shift+↓ ↑      öğeyi işaretle ve ilerle
@@ -395,6 +396,7 @@ class Popup(QWidget):
     editImageRequested = Signal(int)  # görseli düzenleyicide aç
     saveImageRequested = Signal(int)  # görseli PNG dosyası olarak kaydet
     pasteTextRequested = Signal(str)  # dönüştürülmüş metni yapıştır (geçmişe eklenmez)
+    pasteFormattedRequested = Signal(str, str)  # farklı yapıştır: (metin, HTML ya da "")
     pasteManyRequested = Signal(list)  # işaretli öğeleri birleştirip yapıştır
     queueRequested = Signal(list)  # öğeleri sıralı yapıştırma kuyruğuna al
     exportRequested = Signal(list)  # öğeleri dışa aktar
@@ -493,6 +495,7 @@ class Popup(QWidget):
         self._hover_timer.setInterval(_HOVER_PREVIEW_MS)
         self._hover_timer.timeout.connect(self._show_hover_preview)
         self._menu_open = False
+        self._last_table_name = "TABLO_ADI"  # SQL INSERT için son girilen tablo adı
         self._refreshing = False
 
         self._empty = QLabel()
@@ -812,13 +815,61 @@ class Popup(QWidget):
                 label, fn = entry
                 menu.addAction(label, lambda fn=fn: self._run_transform(item, fn))
 
+    # ---- farklı yapıştır (biçim dönüştürme) ------------------------------------
+    def _format_actions(self, item) -> list:
+        if item is None or self.on_snippets_tab():
+            return []
+        if item.category not in (Category.TEXT, Category.CODE):
+            return []
+        return formats.available(item.text, item.html)
+
+    def _ask_table_name(self) -> str | None:
+        # Diyalog açıkken popup etkinliğini yitirir; menüdeki gibi kapanmasını engelle.
+        self._hover_timer.stop()
+        self._menu_open = True
+        try:
+            name, ok = QInputDialog.getText(
+                self, "SQL INSERT", "Tablo adı:", text=self._last_table_name
+            )
+        finally:
+            self._menu_open = False
+        if self.isVisible():
+            self.activateWindow()
+        if not ok:
+            return None
+        self._last_table_name = name.strip() or "TABLO_ADI"
+        return self._last_table_name
+
+    def _run_format(self, item, action) -> None:
+        table_name = ""
+        if action.key == "sql_insert":
+            table_name = self._ask_table_name()
+            if table_name is None:
+                return
+        try:
+            result = formats.convert(action.key, item.text, item.html, table_name)
+        except transforms.TransformError as exc:
+            self.show_status(str(exc))
+            return
+        self.pasteFormattedRequested.emit(result.text, result.html or "")
+
+    def _fill_format_menu(self, menu: QMenu, item) -> None:
+        for action in self._format_actions(item):
+            label = f"{action.label}\t{action.detail}" if action.detail else action.label
+            menu.addAction(label, lambda action=action: self._run_format(item, action))
+
     def _show_transform_menu(self) -> None:
         item = self._selected()
-        if not self._transform_entries(item):
+        has_formats = bool(self._format_actions(item))
+        if not self._transform_entries(item) and not has_formats:
             if item is not None:
                 self.show_status("Dönüştürme yalnızca metin, kod ve linklerde çalışır")
             return
         menu = QMenu(self)
+        if has_formats:
+            menu.addSection("Farklı yapıştır")
+            self._fill_format_menu(menu, item)
+            menu.addSection("Metni dönüştür")
         self._fill_transform_menu(menu, item)
         rect = self._list.visualItemRect(self._list.currentItem())
         self._exec_menu(menu, self._list.viewport().mapToGlobal(rect.bottomLeft() + QPoint(40, -4)))
@@ -958,6 +1009,8 @@ class Popup(QWidget):
         snippets_tab = self.on_snippets_tab()
         menu = QMenu(self)
         menu.addAction("Yapıştır", lambda: self._paste_row(row, False))
+        if not snippets_tab and self._format_actions(item):
+            self._fill_format_menu(menu.addMenu("Farklı yapıştır"), item)
         if not snippets_tab and self._transform_entries(item):
             self._fill_transform_menu(menu.addMenu("Dönüştürerek yapıştır\tCtrl+D"), item)
         if not snippets_tab and item.category is Category.IMAGE:

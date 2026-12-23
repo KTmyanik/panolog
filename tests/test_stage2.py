@@ -205,6 +205,21 @@ def test_export_import_roundtrip(tmp_path, repo):
     assert backup.import_json(target, other, other_images) == (0, 5)  # ikinci kez: hepsi var
 
 
+def test_imported_old_items_survive_cleanup(tmp_path):
+    now = [10_000_000.0]
+    repo = Repository(connect(":memory:"), clock=lambda: now[0])
+    old = now[0] - 30 * 86400
+    target = tmp_path / "eski.json"
+    target.write_text(
+        json.dumps({"items": [{"category": "text", "text": "eski", "created_at": old,
+                               "copied_at": old}]}), encoding="utf-8")  # fmt: skip
+    assert backup.import_json(target, repo, ImageStore(tmp_path)) == (1, 0)
+    assert repo.purge_older_than(7) == 0
+    assert repo.list_items(Category.TEXT)[0].copied_at == old  # asıl tarih korunur
+    now[0] += 8 * 86400  # süre geri yüklemeden itibaren dolunca silinir
+    assert repo.purge_older_than(7) == 1
+
+
 def test_import_rejects_non_backups(tmp_path, repo):
     images = ImageStore(tmp_path)
     for name, content in (("a.json", "bozuk"), ("b.json", '{"snippets": []}'), ("c.json", "[1]")):

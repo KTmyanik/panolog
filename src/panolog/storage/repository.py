@@ -8,14 +8,7 @@ import time
 from typing import Callable, Iterable
 
 from ..classifier import Category
-from .models import FileRef, Item, files_to_json
-
-_TR_FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
-
-
-def normalize_search(text: str) -> str:
-    """Büyük/küçük harf ve Türkçe İ/I/ı/i farkını yok sayan arama biçimi."""
-    return text.translate(_TR_FOLD).lower()
+from .models import FileRef, Item, files_to_json, normalize_search
 
 
 def text_hash(text: str) -> str:
@@ -101,6 +94,7 @@ class Repository:
                    WHERE id = ?""",
                 (now, source_app, int(sensitive), masked_text, expires_at, existing["id"]),
             )
+            self._refresh_search_text(existing["id"])
             self._conn.commit()
             return self.get(existing["id"]), False  # type: ignore[return-value]
 
@@ -138,6 +132,22 @@ class Repository:
         if limit is not None:
             self.enforce_limit(category, limit)
         return self.get(cur.lastrowid), True  # type: ignore[return-value, arg-type]
+
+    def _refresh_search_text(self, item_id: int) -> None:
+        """Metin/link/kod öğesinin arama metnini yeniden kurar. Maskeli öğede yalnızca maskeli
+        biçim aranır; gizli kısım aramayla bulunamaz."""
+        row = self._conn.execute(
+            "SELECT text, masked_text, link_title FROM items WHERE id = ?", (item_id,)
+        ).fetchone()
+        if row is None or row["text"] is None:
+            return  # görsel ve dosyaların arama metni başka yerden gelir
+        parts = [row["text"] if row["masked_text"] is None else row["masked_text"]]
+        if row["link_title"]:  # başlıkla da aranabilsin
+            parts.append(row["link_title"])
+        self._conn.execute(
+            "UPDATE items SET search_text = ? WHERE id = ?",
+            (normalize_search("\n".join(parts)), item_id),
+        )
 
     # ---- okuma --------------------------------------------------------------
     def get(self, item_id: int) -> Item | None:
@@ -224,15 +234,24 @@ class Repository:
         pinned: bool,
         tag: str | None,
     ) -> None:
-        """Yedekten gelen öğenin tarihlerini, sabitlemesini ve etiketini geri yükler."""
+        """Yedekten gelen öğenin tarihlerini, sabitlemesini ve etiketini geri yükler.
+
+        Otomatik temizlik süresi asıl tarihten değil bu andan başlar; yoksa eski öğeler geri
+        yüklenir yüklenmez silinirdi.
+        """
         if isinstance(created_at, (int, float)) and isinstance(copied_at, (int, float)):
             self._conn.execute(
                 "UPDATE items SET created_at = ?, copied_at = ? WHERE id = ?",
                 (float(created_at), float(copied_at), item_id),
             )
         self._conn.execute(
-            "UPDATE items SET pinned = ?, tag = ? WHERE id = ?",
-            (1 if pinned else 0, clean_tag(tag if isinstance(tag, str) else None), item_id),
+            "UPDATE items SET pinned = ?, tag = ?, restored_at = ? WHERE id = ?",
+            (
+                1 if pinned else 0,
+                clean_tag(tag if isinstance(tag, str) else None),
+                self._clock(),
+                item_id,
+            ),
         )
         self._conn.commit()
 
@@ -264,13 +283,7 @@ class Repository:
             "UPDATE items SET link_title = ?, link_icon = ? WHERE id = ? AND category = ?",
             (title, icon, item_id, Category.LINK.value),
         )
-        if title:  # başlıkla da aranabilsin
-            row = self._conn.execute("SELECT text FROM items WHERE id = ?", (item_id,)).fetchone()
-            if row is not None:
-                self._conn.execute(
-                    "UPDATE items SET search_text = ? WHERE id = ? AND category = ?",
-                    (normalize_search(f"{row[0] or ''}\n{title}"), item_id, Category.LINK.value),
-                )
+        self._refresh_search_text(item_id)
         self._conn.commit()
 
     def all_items(self) -> list[Item]:
@@ -365,9 +378,11 @@ class Repository:
         )
 
     def purge_older_than(self, days: float) -> int:
-        """N günden eski, sabitlenmemiş öğeleri siler."""
+        """N günden eski, sabitlenmemiş öğeleri siler (yedekten gelenlerde geri yüklemeden itibaren)."""
         cutoff = self._clock() - days * 86400
-        return self._delete_where("pinned = 0 AND copied_at < ?", (cutoff,))
+        return self._delete_where(
+            "pinned = 0 AND MAX(copied_at, COALESCE(restored_at, 0)) < ?", (cutoff,)
+        )
 
     def purge_expired(self) -> int:
         """Süresi dolan (ör. hassas veri) öğeleri siler; sabitlenmiş olsa bile."""

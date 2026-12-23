@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from .models import normalize_search
+
 _MIGRATIONS: list[str] = [
     # v1: çekirdek şema
     """
@@ -82,6 +84,8 @@ _MIGRATIONS: list[str] = [
         PRIMARY KEY (day, category, app)
     );
     """,
+    # v10: yedekten geri yükleme zamanı (otomatik temizlik süresi buradan başlar).
+    "ALTER TABLE items ADD COLUMN restored_at REAL;",
 ]
 
 
@@ -97,9 +101,23 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+def _clean_masked_search_text(conn: sqlite3.Connection) -> None:
+    """Eski sürümlerde maskeli öğelerin arama metninde kalmış gizli kısımları temizler."""
+    rows = conn.execute(
+        "SELECT id, masked_text, link_title FROM items WHERE masked_text IS NOT NULL"
+    ).fetchall()
+    for item_id, masked, title in rows:
+        text = f"{masked}\n{title}" if title else masked
+        conn.execute(
+            "UPDATE items SET search_text = ? WHERE id = ?", (normalize_search(text), item_id)
+        )
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     for i in range(version, len(_MIGRATIONS)):
         conn.executescript(_MIGRATIONS[i])
+        if i + 1 == 10:
+            _clean_masked_search_text(conn)
         conn.execute(f"PRAGMA user_version = {i + 1}")
         conn.commit()

@@ -7,6 +7,13 @@ from dataclasses import dataclass
 
 from ..classifier import Category
 
+_TR_FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
+
+
+def normalize_search(text: str) -> str:
+    """Büyük/küçük harf ve Türkçe İ/I/ı/i farkını yok sayan arama biçimi."""
+    return text.translate(_TR_FOLD).lower()
+
 
 @dataclass(frozen=True)
 class FileRef:

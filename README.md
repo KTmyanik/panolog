@@ -128,7 +128,9 @@ yalnızca o öğeye uyan seçenekler görünür.
 - **SQL INSERT:** tablo adını sorar. İlk satır başlıksa sütun adı olur (`Müşteri No` →
   `MUSTERI_NO`). Türkçe sayılar çevrilir (`15.000,00` → `15000.00`, `1.250,00-` →
   `-1250.00`), tarihler `TO_DATE(...)` olur, boş hücre `NULL`, tırnaklar kaçırılır.
-  Başında sıfır olan değerler (`00123`) metin kalır.
+  Başında sıfır olan değerler (`00123`) metin kalır. Şema adı yazılabilir (`SEMA.TABLO`).
+  `2.375` gibi iki anlama gelen sayılarda sütundaki diğer değerlere bakılır (`1.5` varsa
+  ondalıktır); ipucu yoksa nokta binlik ayracı sayılır.
 - **SQL IN (…) listesi:** sayılar tırnaksız, tekrarlar atılır. 1000 değeri aşarsa Oracle
   sınırı için `KOLON IN (...) OR KOLON IN (...)` olarak bölünür.
 - **Word tablosu:** panoya HTML yazılır; Word ve Excel gerçek tablo olarak yapıştırır.
@@ -186,7 +188,8 @@ Uygulama adı listeden seçilir (geçmişte görülen uygulamalar önerilir) ya 
   okunmak içindir, geri yüklenmez. Görseller dosyanın yanındaki `<ad>_gorseller` klasörüne
   kopyalanır; yedeği taşırken klasörü de birlikte taşıyın.
 - İçe aktarma var olan öğeleri değiştirmez; yalnızca eksikleri ekler ve etiket, sabitleme ile
-  tarihleri geri yükler. İçe aktarılan sabitsiz öğeler kategori limitine tabidir.
+  tarihleri geri yükler. İçe aktarılan sabitsiz öğeler kategori limitine tabidir;
+  otomatik temizlik süreleri içe aktarma anından başlar.
 - Süreli (kendiliğinden silinecek) öğeler yedeğe girmez. Şablonlar ayrı dışa aktarılır
   (Tray > Şablonlar).
 - Dışa aktarılan dosyalar **şifresizdir** ve kopyaladığınız her şeyi içerir.

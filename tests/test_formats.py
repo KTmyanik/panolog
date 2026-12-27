@@ -22,6 +22,7 @@ EXCEL = (
         ("12,874.35", "12874.35"),
         ("0", "0"),
         ("0,5", "0.5"),
+        ("0.125", "0.125"),  # sıfırla başlayan grup binlik olamaz
         ("00123", None),  # numara: metin kalmalı
         ("12a", None),
         ("", None),
@@ -209,3 +210,48 @@ def test_insert_needs_body_rows():
     table = formats.Table(rows=[["A", "B"]], has_header=True)
     with pytest.raises(TransformError):
         formats.to_sql_insert(table, "T")
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (["0.125", "1.5", "2.375"], "(0.125, 1.5, 2.375)"),  # 1.5 noktanın ondalık olduğunu gösterir
+        (["12,874.35", "1,250"], "(12874.35, 1250)"),
+        (["1.250", "0,5"], "(1250, 0.5)"),  # Türkçe: nokta binlik
+        (["1.250.000", "2.375"], "(1250000, 2375)"),
+        (["1.250", "2.375"], "(1250, 2375)"),  # ipucu yok: Türkçe varsayılır
+        (["1.5", "0,5", "2.375"], "(1.5, 0.5, 2375)"),  # çelişki: Türkçe varsayılır
+    ],
+)
+def test_ambiguous_numbers_follow_their_column(values, expected):
+    assert formats.to_sql_in(values) == expected
+
+
+def test_insert_decides_decimal_mark_per_column():
+    table = formats.parse_table("Kod\tOran\tTutar\nA\t1.5\t1.250\nB\t2.375\t7,5\n")
+    sql = formats.to_sql_insert(table, "T")
+    assert "('A', 1.5, 1250)" in sql and "('B', 2.375, 7.5)" in sql
+
+
+def test_insert_keeps_schema_prefix():
+    table = formats.parse_table("Ad\tNo\nx\t1\n")
+    assert formats.to_sql_insert(table, "sema.müşteri").startswith("INSERT INTO SEMA.MUSTERI (")
+    assert formats.to_sql_insert(table, " . ").startswith("INSERT INTO TABLO_ADI (")
+
+
+def test_impossible_dates_stay_text():
+    assert formats.parse_date("31.02.2026") is None
+    assert formats.parse_date("2026-02-29") is None
+    assert formats.parse_date("29.02.2028") == ("29.02.2028", "DD.MM.YYYY")
+    table = formats.parse_table("Ad\tTarih\nx\t31.02.2026\n")
+    assert "TO_DATE" not in formats.to_sql_insert(table, "T")
+
+
+def test_excel_cell_with_line_break():
+    text = 'Ad\tNot\r\nAli\t"ilk ""satır""\nikinci"\r\nVeli\t5" boru\r\n'
+    table = formats.parse_table(text)
+    assert table.rows == [["Ad", "Not"], ["Ali", 'ilk "satır"\nikinci'], ["Veli", '5" boru']]
+    assert "sql_insert" in [a.key for a in formats.available(text)]
+    assert formats.parse_table(formats.to_tsv(table)).rows == table.rows
+    html = formats.to_html_table(table)
+    assert "same-cell" in html and "\n" not in html

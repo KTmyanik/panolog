@@ -13,6 +13,7 @@ import html as _html
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from html.parser import HTMLParser
 
 from .transforms import TransformError, ascii_fold
@@ -49,9 +50,9 @@ class Pasted:
 
 
 # ---- değer çözümleme ---------------------------------------------------------------
-_TR_NUMBER = re.compile(r"^(-)?(\d{1,3}(?:\.\d{3})+|\d+)(,\d+)?(-)?$")
+_TR_NUMBER = re.compile(r"^(-)?([1-9]\d{0,2}(?:\.\d{3})+|\d+)(,\d+)?(-)?$")
 _PLAIN_NUMBER = re.compile(r"^(-)?(\d+)(\.\d+)?(-)?$")
-_EN_GROUPED = re.compile(r"^(-)?(\d{1,3}(?:,\d{3})+)(\.\d+)?(-)?$")
+_EN_GROUPED = re.compile(r"^(-)?([1-9]\d{0,2}(?:,\d{3})+)(\.\d+)?(-)?$")
 _DATE_TR = re.compile(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})$")
 _DATE_ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
@@ -62,11 +63,42 @@ def _sign(lead: str | None, trail: str | None) -> str:
     return "-" if (lead or trail) else ""
 
 
-def parse_number(value: str) -> str | None:
+def _decimal_mark(value: str) -> str | None:
+    """Sayının ondalık ayracı ("." ya da ","); tek başına anlaşılamıyorsa None.
+
+    "1.5" → ".", "0,5" → ",", "1.250.000" → "," (noktalar binlik), "1.250" → None.
+    """
+    v = value.strip().strip("-")
+    dots, commas = v.count("."), v.count(",")
+    if dots and commas:
+        return "." if v.rfind(".") > v.rfind(",") else ","
+    if not dots and not commas:
+        return None
+    used, other = (".", ",") if dots else (",", ".")
+    if dots + commas > 1:
+        return other
+    whole, frac = v.split(used)
+    if len(frac) == 3 and 1 <= len(whole) <= 3 and whole[0] != "0":
+        return None
+    return used
+
+
+def column_decimal_mark(values: list[str]) -> str | None:
+    """Sütunun ortak ondalık ayracı: "1.5" olan sütunda "2.375" de ondalıktır.
+
+    İpucu yoksa ya da değerler çelişiyorsa None (Türkçe yazım varsayılır).
+    """
+    marks = {_decimal_mark(v) for v in values if parse_number(v) is not None} - {None}
+    return marks.pop() if len(marks) == 1 else None
+
+
+def parse_number(value: str, decimal_mark: str | None = None) -> str | None:
     """Türkçe ya da düz biçimli sayıyı SQL'in anladığı biçime çevirir; sayı değilse None.
 
     "15.000,00" → "15000.00", "1.250,00-" → "-1250.00", "7500.5" → "7500.5".
     Başında sıfır olan değerler ("00123") metin sayılır, çünkü numara olabilirler.
+    "1.250" gibi iki anlama gelen değerlerde `decimal_mark` belirler; verilmezse Türkçe
+    yazım varsayılır (1250).
     """
     v = value.strip().replace("\u00a0", "").replace(" ", "")
     if not v:
@@ -74,11 +106,10 @@ def parse_number(value: str) -> str | None:
     digits = v.lstrip("-")
     if len(digits) > 1 and digits[0] == "0" and digits[1].isdigit():
         return None
-    for pattern, thousands, decimal in (
-        (_TR_NUMBER, ".", ","),
-        (_PLAIN_NUMBER, "", "."),
-        (_EN_GROUPED, ",", "."),
-    ):
+    patterns = [(_TR_NUMBER, "."), (_PLAIN_NUMBER, ""), (_EN_GROUPED, ",")]
+    if decimal_mark == ".":
+        patterns.append(patterns.pop(0))
+    for pattern, thousands in patterns:
         m = pattern.match(v)
         if not m:
             continue
@@ -91,18 +122,26 @@ def parse_number(value: str) -> str | None:
     return None
 
 
+def _is_real_date(year: int, month: int, day: int) -> bool:
+    try:
+        date(year, month, day)
+    except ValueError:  # ör. 31.02.2026
+        return False
+    return True
+
+
 def parse_date(value: str) -> tuple[str, str] | None:
     """Tarihi (değer, Oracle biçimi) olarak döner: ("01.12.2026", "DD.MM.YYYY")."""
     v = value.strip()
     m = _DATE_TR.match(v)
     if m:
         d, mo, y = (int(x) for x in m.groups())
-        if 1 <= d <= 31 and 1 <= mo <= 12:
+        if _is_real_date(y, mo, d):
             return f"{d:02d}.{mo:02d}.{y}", "DD.MM.YYYY"
     m = _DATE_ISO.match(v)
     if m:
         y, mo, d = (int(x) for x in m.groups())
-        if 1 <= d <= 31 and 1 <= mo <= 12:
+        if _is_real_date(y, mo, d):
             return v, "YYYY-MM-DD"
     return None
 
@@ -119,12 +158,12 @@ def _column_kind(values: list[str]) -> str:
     return "text"
 
 
-def sql_literal(value: str, kind: str) -> str:
+def sql_literal(value: str, kind: str, decimal_mark: str | None = None) -> str:
     v = value.strip()
     if not v:
         return "NULL"
     if kind == "number":
-        return parse_number(v) or "NULL"
+        return parse_number(v, decimal_mark) or "NULL"
     if kind == "date":
         parsed = parse_date(v)
         if parsed:
@@ -141,6 +180,12 @@ def sql_identifier(name: str, fallback: str) -> str:
     if ident[0].isdigit():
         ident = "C_" + ident
     return ident[:128]
+
+
+def sql_table_name(name: str) -> str:
+    """Tablo adı; şema öneki korunur: "sema.müşteri" → SEMA.MUSTERI."""
+    parts = [sql_identifier(p, "") for p in name.split(".")]
+    return ".".join(p for p in parts if p) or "TABLO_ADI"
 
 
 # ---- tablo okuma -------------------------------------------------------------------
@@ -174,10 +219,34 @@ def _from_tsv(text: str) -> list[list[str]] | None:
     rows = [ln.split("\t") for ln in lines]
     # Excel her satırı aynı genişlikte verir; sekmeyle girintilenmiş kod böyle değildir.
     if len({len(r) for r in rows}) > 1:
-        return None
+        return _from_quoted_tsv("\n".join(lines))
     if all(not r[0].strip() for r in rows):
         return None
     return [[_unquote_excel(c) for c in r] for r in rows]
+
+
+_TSV_CELL = re.compile(r'"((?:[^"]|"")*)"(?=[\t\n]|\Z)|([^\t\n]*)')
+
+
+def _from_quoted_tsv(text: str) -> list[list[str]] | None:
+    """Hücre içinde satır sonu (Alt+Enter) olan Excel aralığı; satırlar eşit değilse None."""
+    rows: list[list[str]] = [[]]
+    pos = 0
+    while True:
+        m = _TSV_CELL.match(text, pos)
+        quoted, plain = m.groups()
+        rows[-1].append(plain if quoted is None else quoted.replace('""', '"'))
+        pos = m.end()
+        if pos >= len(text):
+            break
+        if text[pos] == "\n":
+            rows.append([])
+        pos += 1
+    if len({len(r) for r in rows}) > 1 or len(rows[0]) < 2:
+        return None
+    if all(not r[0].strip() for r in rows):
+        return None
+    return rows
 
 
 def _unquote_excel(cell: str) -> str:
@@ -352,15 +421,17 @@ def column_names(table: Table) -> list[str]:
 def to_sql_insert(table: Table, table_name: str = "TABLO_ADI") -> str:
     if not table.body:
         raise TransformError("Tabloda başlıktan başka satır yok.")
-    name = sql_identifier(table_name, "TABLO_ADI") if table_name.strip() else "TABLO_ADI"
+    name = sql_table_name(table_name)
     cols = column_names(table)
-    kinds = [_column_kind([r[i] for r in table.body]) for i in range(table.width)]
+    columns = [[r[i] for r in table.body] for i in range(table.width)]
+    kinds = [_column_kind(c) for c in columns]
+    marks = [column_decimal_mark(c) for c in columns]
     col_list = ", ".join(cols)
     lines = []
     for row in table.body:
         if not any(c.strip() for c in row):
             continue
-        values = ", ".join(sql_literal(c, k) for c, k in zip(row, kinds))
+        values = ", ".join(sql_literal(c, k, m) for c, k, m in zip(row, kinds, marks))
         lines.append(f"INSERT INTO {name} ({col_list}) VALUES ({values});")
     return "\n".join(lines)
 
@@ -370,7 +441,8 @@ def to_sql_in(values: list[str], column: str = "KOLON") -> str:
     if not values:
         raise TransformError("Listeye çevrilecek değer yok.")
     kind = _column_kind(values)
-    literals = list(dict.fromkeys(sql_literal(v, kind) for v in values))
+    mark = column_decimal_mark(values)
+    literals = list(dict.fromkeys(sql_literal(v, kind, mark) for v in values))
     if len(literals) <= IN_LIST_LIMIT:
         return "(" + ", ".join(literals) + ")"
     chunks = [literals[i : i + IN_LIST_LIMIT] for i in range(0, len(literals), IN_LIST_LIMIT)]
@@ -423,7 +495,13 @@ _CELL_STYLE = "border:1px solid #999;padding:3px 6px"
 
 def to_html_table(table: Table, inline: Callable[[str], str] | None = None) -> str:
     """Word ve Excel'in gerçek tablo olarak yapıştırdığı HTML."""
-    fmt = inline or _html.escape
+
+    def fmt(cell: str) -> str:
+        # Excel, hücre içi satır sonunu yeni satıra bölmesin diye same-cell ister.
+        return (inline or _html.escape)(cell).replace(
+            "\n", '<br style="mso-data-placement:same-cell">'
+        )
+
     numeric = [_column_kind([r[i] for r in table.body]) == "number" for i in range(table.width)]
     out = [f'<table style="{_TABLE_STYLE}">']
     if table.has_header:
